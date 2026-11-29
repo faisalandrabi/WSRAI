@@ -1,10 +1,1 @@
-node_modules/
-config.global.js
-data/
-*.db
-*.db-wal
-*.db-shm
-wsr/*.pptx
-!wsr/WSR_sample.pptx
-logs/
 
