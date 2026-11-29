@@ -1,7 +1,11 @@
 const Anthropic = require('@anthropic-ai/sdk');
-const { config, validateConfig } = require('./config');
+const { config, validateConfig, isPlaceholderValue } = require('./config');
 
 let anthropicClient = null;
+
+function hasUsableAnthropicKey() {
+  return !isPlaceholderValue(config.anthropic.apiKey);
+}
 
 function getAnthropicClient() {
   if (anthropicClient) return anthropicClient;
@@ -105,7 +109,158 @@ function extractTextFromAnthropicMessage(response) {
     .trim();
 }
 
+function stripSurroundingQuotes(str) {
+  const trimmed = String(str || '').trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+function findTargetInSlides(slideText, findText, slideHint = null) {
+  const slides = Array.isArray(slideText) ? slideText : [];
+  const needle = stripSurroundingQuotes(findText);
+  if (!needle) return null;
+
+  const candidates = slideHint
+    ? slides.filter((s) => Number(s.slideNumber) === Number(slideHint))
+    : slides;
+
+  for (const slide of candidates) {
+    for (const el of slide.elements || []) {
+      const text = String(el.text || '');
+      const exactIdx = text.indexOf(needle);
+      if (exactIdx >= 0) {
+        return {
+          slide: slide.slideNumber,
+          element: el.name,
+          find: needle,
+        };
+      }
+      const lowerIdx = text.toLowerCase().indexOf(needle.toLowerCase());
+      if (lowerIdx >= 0) {
+        return {
+          slide: slide.slideNumber,
+          element: el.name,
+          find: text.slice(lowerIdx, lowerIdx + needle.length),
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function parseReplyLocally(replyText, slideText) {
+  const cleaned = String(replyText || '').trim();
+  if (!cleaned) {
+    throw new Error('Empty reply text received in local mode.');
+  }
+
+  if (
+    /^(ok|okay|approved?|looks good|lgtm|no changes?|good to go)\b[.,!\s]*(looks good|approved|thanks|thank you)?[.,!\s]*$/i.test(
+      cleaned
+    )
+  ) {
+    return { status: 'OK', changes: [] };
+  }
+
+  const segments = cleaned
+    .split(/\r?\n|;/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const changes = [];
+
+  for (const rawSegment of segments) {
+    let segment = rawSegment;
+    let slideHint = null;
+
+    const slidePrefix = segment.match(/^(?:on\s+)?slide\s+(\d+)\s*[:,]?\s*(.+)$/i);
+    if (slidePrefix) {
+      slideHint = Number.parseInt(slidePrefix[1], 10);
+      segment = slidePrefix[2].trim();
+    } else {
+      const slideSuffix = segment.match(/^(.+?)\s+on\s+slide\s+(\d+)$/i);
+      if (slideSuffix) {
+        segment = slideSuffix[1].trim();
+        slideHint = Number.parseInt(slideSuffix[2], 10);
+      }
+    }
+
+    let find = null;
+    let replace = null;
+
+    const arrowMatch = segment.match(/^(.+?)\s*->\s*(.+)$/);
+    const verbMatch = segment.match(
+      /^(?:please\s+)?(?:change|replace|update)\s+(.+?)\s+(?:to|with)\s+(.+)$/i
+    );
+
+    if (arrowMatch) {
+      find = stripSurroundingQuotes(arrowMatch[1]);
+      replace = stripSurroundingQuotes(arrowMatch[2]);
+    } else if (verbMatch) {
+      find = stripSurroundingQuotes(verbMatch[1]);
+      replace = stripSurroundingQuotes(verbMatch[2]);
+    }
+
+    if (find && replace !== null) {
+      const match = findTargetInSlides(slideText, find, slideHint);
+      if (match) {
+        changes.push({
+          slide: match.slide,
+          element: match.element,
+          find: match.find,
+          replace,
+        });
+      } else {
+        changes.push({
+          slide: slideHint || 1,
+          find,
+          replace,
+        });
+      }
+    }
+  }
+
+  if (changes.length === 0) {
+    throw new Error(
+      `Local reply parser could not extract changes from "${cleaned}". Use "OK" to approve, or e.g. 'change "old text" to "new text"' (or set anthropic.apiKey in config.global.js).`
+    );
+  }
+
+  return { status: 'CHANGES', changes };
+}
+
+function summarizeLocally(changeLog) {
+  const entries = Array.isArray(changeLog) ? changeLog : [];
+  if (entries.length === 0) {
+    return 'No changes were requested during the review cycle. The WSR was approved as drafted.';
+  }
+
+  const lines = [];
+  for (const entry of entries) {
+    const who = entry.reviewer || entry.from || 'Reviewer';
+    const items = Array.isArray(entry.changes) ? entry.changes : [];
+    for (const c of items) {
+      const slideLabel = c.slide ? `Slide ${c.slide}` : 'Slide';
+      const elemLabel = c.element ? ` (${c.element})` : '';
+      lines.push(`- ${who} — ${slideLabel}${elemLabel}: "${c.find}" -> "${c.replace}"`);
+    }
+  }
+
+  return lines.length > 0
+    ? lines.join('\n')
+    : `Completed ${entries.length} revision round(s).`;
+}
+
 async function parseReply(replyText, slideText, clientOverride = null) {
+  if (!clientOverride && config.mode === 'local' && !hasUsableAnthropicKey()) {
+    return parseReplyLocally(replyText, slideText);
+  }
+
   const client = clientOverride || getAnthropicClient();
   const formattedSlides = formatSlideTextForPrompt(slideText);
 
@@ -167,6 +322,10 @@ async function summarize(changeLog, clientOverride = null) {
     return 'No changes were requested during the review cycle. The WSR was approved as drafted.';
   }
 
+  if (!clientOverride && config.mode === 'local' && !hasUsableAnthropicKey()) {
+    return summarizeLocally(entries);
+  }
+
   const client = clientOverride || getAnthropicClient();
   const response = await client.messages.create({
     model: config.anthropic.model,
@@ -196,8 +355,9 @@ async function summarize(changeLog, clientOverride = null) {
 module.exports = {
   parseReply,
   summarize,
+  parseReplyLocally,
+  summarizeLocally,
   validateParsedReply,
   tryParseAndValidate,
   setAnthropicClient,
 };
-

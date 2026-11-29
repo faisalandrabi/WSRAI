@@ -39,7 +39,8 @@ test('config: loads from config.global.js and validates required fields', () => 
     assert.doesNotThrow(() => validateConfig({}, loaded));
 
     const emptyCfg = loadGlobalConfig(path.join(tempDir, 'missing.js'));
-    assert.throws(() => validateConfig({}, emptyCfg), /config\.global\.js/);
+    assert.doesNotThrow(() => validateConfig({}, emptyCfg));
+    assert.throws(() => validateConfig({ requireAzure: true, requireAnthropic: true }, emptyCfg), /config\.global\.js/);
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
@@ -366,6 +367,83 @@ test('e2e workflow: User A CHANGES -> OK, User B CHANGES -> OK, final email, and
     const postDoneResumed = await agent.resumePendingRuns();
     assert.strictEqual(postDoneResumed.length, 0);
   } finally {
+    db.closeDb();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('local mode: runs end-to-end with local mailbox and local parser without Azure or Anthropic keys', async () => {
+  const tempDir = createTempDir();
+  const wsrDir = path.join(tempDir, 'wsr');
+  const dbPath = path.join(tempDir, 'local.db');
+  const localMailDir = path.join(tempDir, 'local-mail');
+  const appConfig = require('../config').config;
+
+  const origPaths = { ...appConfig.paths };
+  const origMode = appConfig.mode;
+  const origMail = { ...appConfig.mail };
+  const origAnthropic = { ...appConfig.anthropic };
+
+  try {
+    await createSampleWsr(path.join(wsrDir, 'WSR_base.pptx'));
+    appConfig.mode = 'local';
+    appConfig.paths.wsrDir = wsrDir;
+    appConfig.paths.dbPath = dbPath;
+    appConfig.paths.localMailDir = localMailDir;
+    appConfig.mail.agentMailbox = 'wsr-agent@local.test';
+    appConfig.mail.userA = 'usera@local.test';
+    appConfig.mail.userB = 'userb@local.test';
+    appConfig.anthropic.apiKey = 'your-anthropic-api-key';
+
+    db.initDb(dbPath);
+    const agent = createAgent({
+      logger: { log: () => {}, warn: () => {}, error: () => {} },
+    });
+
+    const run = await agent.startRun();
+    assert.strictEqual(run.state, db.STATES.WAITING_A);
+
+    graph.dropLocalReply({
+      from: 'usera@local.test',
+      subject: `Re: [${run.runId}] WSR Draft`,
+      body: 'Change "80% complete" to "95% complete"',
+    });
+    await agent.checkReplies();
+    assert.strictEqual(db.getRun(run.runId).changeLog.length, 1);
+
+    graph.dropLocalReply({
+      from: 'usera@local.test',
+      subject: `Re: [${run.runId}] Updated WSR`,
+      body: 'OK',
+    });
+    await agent.checkReplies();
+    assert.strictEqual(db.getRun(run.runId).state, db.STATES.WAITING_B);
+
+    graph.dropLocalReply({
+      from: 'userb@local.test',
+      subject: `Re: [${run.runId}] WSR Draft`,
+      body: 'Approved, looks good!',
+    });
+    await agent.checkReplies();
+    const finalRun = db.getRun(run.runId);
+    assert.strictEqual(finalRun.state, db.STATES.DONE);
+
+    const outboxFiles = fs
+      .readdirSync(path.join(localMailDir, 'outbox'))
+      .filter((f) => f.endsWith('.json'));
+    assert.strictEqual(outboxFiles.length, 4);
+
+    const processedFiles = fs.readdirSync(path.join(localMailDir, 'inbox', 'processed'));
+    assert.strictEqual(processedFiles.length, 3);
+  } finally {
+    appConfig.mode = origMode;
+    appConfig.paths.wsrDir = origPaths.wsrDir;
+    appConfig.paths.dbPath = origPaths.dbPath;
+    appConfig.paths.localMailDir = origPaths.localMailDir;
+    appConfig.mail.agentMailbox = origMail.agentMailbox;
+    appConfig.mail.userA = origMail.userA;
+    appConfig.mail.userB = origMail.userB;
+    appConfig.anthropic.apiKey = origAnthropic.apiKey;
     db.closeDb();
     fs.rmSync(tempDir, { recursive: true, force: true });
   }

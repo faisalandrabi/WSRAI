@@ -9,6 +9,11 @@ function resolvePath(targetPath, fallbackRelative) {
   return path.isAbsolute(raw) ? raw : path.resolve(ROOT_DIR, raw);
 }
 
+function isPlaceholderValue(value) {
+  if (!value || typeof value !== 'string') return true;
+  return /^your-/i.test(value.trim());
+}
+
 function loadGlobalConfig(globalConfigPath = DEFAULT_GLOBAL_CONFIG_PATH) {
   let globalCfg = {};
   if (fs.existsSync(globalConfigPath)) {
@@ -17,15 +22,16 @@ function loadGlobalConfig(globalConfigPath = DEFAULT_GLOBAL_CONFIG_PATH) {
   }
 
   return {
+    mode: String(globalCfg.mode || 'local').toLowerCase(),
     azure: {
       tenantId: globalCfg.azure?.tenantId || '',
       clientId: globalCfg.azure?.clientId || '',
       clientSecret: globalCfg.azure?.clientSecret || '',
     },
     mail: {
-      agentMailbox: globalCfg.mail?.agentMailbox || '',
-      userA: globalCfg.mail?.userA || '',
-      userB: globalCfg.mail?.userB || '',
+      agentMailbox: globalCfg.mail?.agentMailbox || 'wsr-agent@local.test',
+      userA: globalCfg.mail?.userA || 'usera@local.test',
+      userB: globalCfg.mail?.userB || 'userb@local.test',
     },
     anthropic: {
       apiKey: globalCfg.anthropic?.apiKey || '',
@@ -34,6 +40,7 @@ function loadGlobalConfig(globalConfigPath = DEFAULT_GLOBAL_CONFIG_PATH) {
     paths: {
       wsrDir: resolvePath(globalCfg.paths?.wsrDir, 'wsr'),
       dbPath: resolvePath(globalCfg.paths?.dbPath, path.join('data', 'wsrai.db')),
+      localMailDir: resolvePath(globalCfg.paths?.localMailDir, 'local-mail'),
     },
     cron: {
       startRunSchedule: globalCfg.cron?.startRunSchedule || '0 9 * * 1',
@@ -45,22 +52,27 @@ function loadGlobalConfig(globalConfigPath = DEFAULT_GLOBAL_CONFIG_PATH) {
 
 const config = loadGlobalConfig();
 
-function validateConfig(
-  { requireAzure = true, requireAnthropic = true } = {},
-  targetConfig = config
-) {
-  const missing = [];
-
-  if (requireAzure) {
-    if (!targetConfig.azure?.tenantId) missing.push('azure.tenantId');
-    if (!targetConfig.azure?.clientId) missing.push('azure.clientId');
-    if (!targetConfig.azure?.clientSecret) missing.push('azure.clientSecret');
-    if (!targetConfig.mail?.agentMailbox) missing.push('mail.agentMailbox');
-    if (!targetConfig.mail?.userA) missing.push('mail.userA');
-    if (!targetConfig.mail?.userB) missing.push('mail.userB');
+function validateConfig(options = {}, targetConfig = config) {
+  const mode = String(targetConfig.mode || 'local').toLowerCase();
+  if (mode !== 'local' && mode !== 'graph') {
+    throw new Error(`Invalid mode "${targetConfig.mode}" in config.global.js. Expected "local" or "graph".`);
   }
 
-  if (requireAnthropic && !targetConfig.anthropic?.apiKey) {
+  const requireAzure = options.requireAzure ?? mode === 'graph';
+  const requireAnthropic = options.requireAnthropic ?? mode === 'graph';
+  const missing = [];
+
+  if (!targetConfig.mail?.userA) missing.push('mail.userA');
+  if (!targetConfig.mail?.userB) missing.push('mail.userB');
+
+  if (requireAzure) {
+    if (isPlaceholderValue(targetConfig.azure?.tenantId)) missing.push('azure.tenantId');
+    if (isPlaceholderValue(targetConfig.azure?.clientId)) missing.push('azure.clientId');
+    if (isPlaceholderValue(targetConfig.azure?.clientSecret)) missing.push('azure.clientSecret');
+    if (!targetConfig.mail?.agentMailbox) missing.push('mail.agentMailbox');
+  }
+
+  if (requireAnthropic && isPlaceholderValue(targetConfig.anthropic?.apiKey)) {
     missing.push('anthropic.apiKey');
   }
 
@@ -75,6 +87,7 @@ module.exports = {
   config,
   loadGlobalConfig,
   validateConfig,
+  isPlaceholderValue,
   ROOT_DIR,
   DEFAULT_GLOBAL_CONFIG_PATH,
 };

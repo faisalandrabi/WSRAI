@@ -1,5 +1,9 @@
 module.exports = {
-  // Microsoft Entra ID (Azure AD) App Registration
+  // 'local' runs completely locally using ./local-mail (no Azure required).
+  // Switch to 'graph' to use Microsoft Entra ID & Microsoft Graph mailboxes.
+  mode: 'local',
+
+  // Microsoft Entra ID (Azure AD) App Registration (only needed when mode === 'graph')
   azure: {
     tenantId: 'your-tenant-id',
     clientId: 'your-client-id',
@@ -8,12 +12,12 @@ module.exports = {
 
   // Mailboxes
   mail: {
-    agentMailbox: 'wsr-agent@yourdomain.com',
-    userA: 'usera@yourdomain.com',
-    userB: 'userb@yourdomain.com',
+    agentMailbox: 'wsr-agent@local.test',
+    userA: 'usera@local.test',
+    userB: 'userb@local.test',
   },
 
-  // Anthropic API
+  // Anthropic API (optional in 'local' mode: uses Claude when set, or local parser fallback)
   anthropic: {
     apiKey: 'your-anthropic-api-key',
     model: 'claude-sonnet-4-20250514',
@@ -23,6 +27,7 @@ module.exports = {
   paths: {
     wsrDir: './wsr',
     dbPath: './data/wsrai.db',
+    localMailDir: './local-mail',
   },
 
   cron: {

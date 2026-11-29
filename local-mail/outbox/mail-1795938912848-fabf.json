@@ -1,0 +1,12 @@
+{
+  "id": "outbox-1795938912848-fabf",
+  "timestamp": "2026-11-29T07:55:12.848Z",
+  "from": "wsr-agent@local.test",
+  "to": [
+    "usera@local.test"
+  ],
+  "subject": "[WSR-2026-11-29-ACA6] WSR Draft for Review (User A) (2026-11-29)",
+  "body": "Hi,\n\nPlease review the attached Weekly Status Report for 2026-11-29 (Run ID: WSR-2026-11-29-ACA6).\nReply to this email with \"OK\" / \"Approved\" if everything looks good, or list the changes you would like made.\n\nThanks,\nWSR Agent",
+  "pptxPath": "F:\\My Projects\\WSRAI\\wsr\\WSR_2026-11-29_v1.pptx",
+  "archivedAttachment": "F:\\My Projects\\WSRAI\\local-mail\\outbox\\attachments\\1795938912848-fabf_WSR_2026-11-29_v1.pptx"
+}
