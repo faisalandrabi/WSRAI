@@ -12,7 +12,7 @@ module.exports = {
 
   // Mailboxes
   mail: {
-    agentMailbox: 'wsr-agent@yourdomain.com',
+    agentMailbox: 'wsr-agent@yourdomain.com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',
     userA: 'usera@yourdomain.com',
     userB: 'userb@yourdomain.com',
   },
